@@ -1,0 +1,8 @@
+---
+# Apps offered by this repository. The Update workflow copies the app
+# information from the main branch of each source repository.
+apps:
+  configurator:
+    repository: agners/app-configurator
+    target: configurator
+    image: ghcr.io/agners/app-configurator

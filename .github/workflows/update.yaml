@@ -1,0 +1,66 @@
+---
+# yamllint disable rule:line-length rule:truthy
+name: Update
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update
+
+jobs:
+  update:
+    name: Update app information
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Commit the updated app information
+    steps:
+      - name: Check out code from GitHub
+        uses: actions/checkout@v7.0.1
+
+      - name: Update apps
+        run: |
+          for app in $(yq '.apps | keys | .[]' .apps.yml); do
+            repository=$(yq ".apps.${app}.repository" .apps.yml)
+            target=$(yq ".apps.${app}.target" .apps.yml)
+            image=$(yq ".apps.${app}.image" .apps.yml)
+
+            source="${RUNNER_TEMP}/${app}"
+            git clone --quiet "https://github.com/${repository}.git" "${source}"
+            version=$(git -C "${source}" rev-parse --short=7 HEAD)
+
+            if ! docker manifest inspect "${image}:${version}" > /dev/null; then
+              echo "::error::Image ${image}:${version} is not published (yet)"
+              exit 1
+            fi
+
+            rm -rf "${app}"
+            mkdir "${app}"
+            for item in config.yaml DOCS.md README.md icon.png logo.png apparmor.txt translations; do
+              if [[ -e "${source}/${target}/${item}" ]]; then
+                cp -r "${source}/${target}/${item}" "${app}/"
+              fi
+            done
+            yq -i ".version = \"${version}\" | .image = \"${image}\"" "${app}/config.yaml"
+            {
+              echo "# Changelog"
+              echo
+              git -C "${source}" log -n 20 --format="- %s (%h)"
+            } > "${app}/CHANGELOG.md"
+            echo "Updated ${app} to ${version}" >> "${GITHUB_STEP_SUMMARY}"
+          done
+
+      - name: Commit changes
+        run: |
+          git add --all
+          if git diff --cached --quiet; then
+            echo "Nothing changed" >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet --message "Update app information"
+          git push
